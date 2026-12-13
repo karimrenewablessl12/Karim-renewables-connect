@@ -93,7 +93,7 @@
     .dot.warn { background: var(--accent); }
 
     main {
-      max-width: 1220px;
+      max-width: 1240px;
       margin: 16px auto;
       padding: 0 14px 28px;
     }
@@ -216,6 +216,18 @@
       align-items: center;
       gap: 10px;
     }
+    .conf-banner {
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      margin-bottom: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
     .call-stage {
       background: #070b14;
       border: 1px solid var(--accent);
@@ -234,12 +246,9 @@
     }
     .video-grid {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
       gap: 10px;
       margin-bottom: 10px;
-    }
-    @media (max-width: 600px) {
-      .video-grid { grid-template-columns: 1fr; }
     }
     .video-box {
       position: relative;
@@ -247,14 +256,15 @@
       border: 1px solid var(--border);
       border-radius: 10px;
       overflow: hidden;
-      min-height: 150px;
+      min-height: 145px;
       display: flex;
+      flex-direction: column;
       align-items: center;
       justify-content: center;
     }
     .video-box video {
       width: 100%;
-      height: 190px;
+      height: 170px;
       object-fit: cover;
       display: block;
       background: #020617;
@@ -263,11 +273,15 @@
       position: absolute;
       bottom: 8px;
       left: 8px;
-      background: rgba(11, 17, 32, 0.8);
+      background: rgba(11, 17, 32, 0.84);
       padding: 3px 8px;
       border-radius: 6px;
-      font-size: 0.74rem;
+      font-size: 0.73rem;
       color: var(--text);
+      max-width: 90%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .call-controls {
       display: flex;
@@ -502,11 +516,11 @@
 
       <!-- Center Column: Call Stage, Message Feed & Composer -->
       <div class="card">
-        <!-- Incoming Call Banner -->
+        <!-- Incoming 1-on-1 Call Banner -->
         <div id="incoming-call-banner" class="incoming-banner hidden">
           <div>
             <strong id="incoming-call-title">Incoming Call</strong>
-            <div id="incoming-call-sub" style="font-size:0.8rem; color:#bbf7d0;">Tap Answer to connect audio/video</div>
+            <div id="incoming-call-sub" style="font-size:0.8rem; color:#bbf7d0;">Ringing — tap Answer to connect audio/video</div>
           </div>
           <div class="row">
             <button id="accept-call-btn" type="button" class="success small">Answer Call</button>
@@ -514,18 +528,26 @@
           </div>
         </div>
 
-        <!-- Active WebRTC Call Stage -->
+        <!-- Live Channel Conference Room Banner -->
+        <div id="channel-conf-banner" class="conf-banner hidden">
+          <div>
+            <strong id="channel-conf-title">Live Channel Conference</strong>
+            <div id="channel-conf-sub" style="font-size:0.8rem; color:#bae6fd;">Team members currently in conference</div>
+          </div>
+          <div class="row">
+            <button id="join-conf-voice-btn" type="button" class="success small">Join Voice Conf</button>
+            <button id="join-conf-video-btn" type="button" class="small">Join Video Conf</button>
+          </div>
+        </div>
+
+        <!-- Active WebRTC Call Stage (Supports 1-on-1 & Multi-Peer Conference Mesh) -->
         <div id="call-stage" class="call-stage hidden">
           <div class="call-stage-header">
             <strong id="call-stage-title">Live Call</strong>
             <span id="call-state-badge" class="pill-mini pill-active">Connecting...</span>
           </div>
-          <div class="video-grid">
-            <div class="video-box">
-              <video id="remote-video" autoplay playsinline></video>
-              <span class="video-label" id="remote-video-label">Teammate</span>
-            </div>
-            <div class="video-box">
+          <div id="video-grid" class="video-grid">
+            <div class="video-box" id="local-video-box">
               <video id="local-video" autoplay muted playsinline></video>
               <span class="video-label">You (Local)</span>
             </div>
@@ -543,8 +565,13 @@
             <div id="active-chat-sub" class="chat-sub">Team operations channel</div>
           </div>
           <div class="row">
+            <!-- 1-on-1 DM Call Buttons -->
             <button id="voice-call-btn" type="button" class="success small hidden">Voice Call</button>
             <button id="video-call-btn" type="button" class="small hidden">Video Call</button>
+            <!-- Channel Conference Call Buttons -->
+            <button id="conf-voice-btn" type="button" class="success small">Conf Voice</button>
+            <button id="conf-video-btn" type="button" class="small">Conf Video</button>
+
             <select id="filter-priority" style="margin-bottom: 0; padding: 5px 8px; font-size: 0.8rem; width: auto;">
               <option value="all">All Messages</option>
               <option value="urgent">Urgent Only</option>
@@ -614,6 +641,7 @@
       getDocs,
       setDoc,
       updateDoc,
+      deleteDoc,
       addDoc,
       query,
       where,
@@ -651,22 +679,39 @@
     let unsubMessages = null;
     let unsubRoster = null;
     let unsubIncomingCalls = null;
+    let unsubChannelPresence = null;
     let currentStaffDoc = null;
     let allRosterStaff = [];
     let latestRenderedMessages = [];
     let deferredInstallPrompt = null;
 
-    // WebRTC Call State
-    let peerConnection = null;
+    // Shared Call & Conference Mesh State
+    let callSessionType = null; // null | "dm" | "conf"
+    let callWithVideo = false;
     let localStream = null;
+    let micMuted = false;
+    let camOff = false;
+
+    // Ringtone Audio State (Web Audio API)
+    let ringAudioCtx = null;
+    let ringIntervalId = null;
+    let isRingingActive = false;
+
+    // 1-on-1 DM Call State
+    let peerConnection = null;
     let remoteStream = null;
     let activeCallDocRef = null;
     let unsubCallDoc = null;
     let unsubRemoteCandidates = null;
     let pendingIncomingCall = null;
     let pendingIceCandidates = [];
-    let micMuted = false;
-    let camOff = false;
+
+    // Multi-Peer Conference Mesh State
+    let confChannelId = null;
+    let confMyMemberId = null;
+    let confPeers = new Map();
+    let unsubConfParticipants = null;
+    let activeConfParticipants = [];
 
     const connDot = document.getElementById("conn-dot");
     const connText = document.getElementById("conn-text");
@@ -696,6 +741,86 @@
       await deferredInstallPrompt.userChoice;
       deferredInstallPrompt = null;
       document.getElementById("install-pwa-btn").classList.add("hidden");
+    });
+
+    // =========================================================================
+    // BUILT-IN RINGTONE (WEB AUDIO API)
+    // =========================================================================
+    function getOrCreateRingAudioCtx() {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return null;
+      if (!ringAudioCtx) {
+        ringAudioCtx = new AudioContextClass();
+      }
+      if (ringAudioCtx.state === "suspended") {
+        ringAudioCtx.resume().catch(() => {});
+      }
+      return ringAudioCtx;
+    }
+
+    function playRingChimeOnce() {
+      const ctx = getOrCreateRingAudioCtx();
+      if (!ctx || ctx.state !== "running") return;
+
+      const now = ctx.currentTime;
+      const notes = [
+        { freq: 783.99, start: 0.00, dur: 0.16 }, // G5
+        { freq: 1046.50, start: 0.18, dur: 0.22 }, // C6
+        { freq: 783.99, start: 0.46, dur: 0.16 }, // G5
+        { freq: 1046.50, start: 0.64, dur: 0.28 }  // C6
+      ];
+
+      notes.forEach((n) => {
+        try {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(n.freq, now + n.start);
+
+          gain.gain.setValueAtTime(0.0001, now + n.start);
+          gain.gain.exponentialRampToValueAtTime(0.14, now + n.start + 0.025);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
+
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + n.start);
+          osc.stop(now + n.start + n.dur + 0.02);
+        } catch {}
+      });
+    }
+
+    function startIncomingRingtone() {
+      if (isRingingActive) return;
+      isRingingActive = true;
+      playRingChimeOnce();
+      ringIntervalId = window.setInterval(() => {
+        if (!isRingingActive || !pendingIncomingCall) {
+          stopIncomingRingtone();
+          return;
+        }
+        playRingChimeOnce();
+      }, 2200);
+    }
+
+    function stopIncomingRingtone() {
+      isRingingActive = false;
+      if (ringIntervalId !== null) {
+        clearInterval(ringIntervalId);
+        ringIntervalId = null;
+      }
+    }
+
+    // Unlock audio context smoothly on user interactions so incoming ringtones can sound
+    ["pointerdown", "keydown"].forEach((evtName) => {
+      window.addEventListener(evtName, () => {
+        if (ringAudioCtx && ringAudioCtx.state === "suspended") {
+          ringAudioCtx.resume().then(() => {
+            if (isRingingActive && pendingIncomingCall) {
+              playRingChimeOnce();
+            }
+          }).catch(() => {});
+        }
+      }, { passive: true });
     });
 
     function setStatus(message, type = "") {
@@ -779,6 +904,16 @@
         .replace(/[^a-z0-9@._-]/g, "_");
     }
 
+    function buildMemberKey(email, uid) {
+      const cleanEmail = (email || "staff").trim().toLowerCase().replace(/[^a-z0-9@._-]/g, "_");
+      const shortUid = (uid || "anon").slice(0, 8).replace(/[^a-z0-9]/gi, "");
+      return `${cleanEmail}__${shortUid}`;
+    }
+
+    function buildPairDocId(memberA, memberB) {
+      return [memberA, memberB].sort().join("--");
+    }
+
     const activeConfig = loadConfig();
     configTextarea.value = JSON.stringify(activeConfig, null, 2);
 
@@ -816,7 +951,78 @@
       location.reload();
     });
 
-    // WebRTC Call Helpers
+    // Shared Media & Remote Video Tile Helpers
+    async function ensureLocalStream(withVideo) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error("Microphone/Camera API unavailable in this browser.");
+      }
+      if (localStream) {
+        if (withVideo && localStream.getVideoTracks().length === 0) {
+          const vStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
+          vStream.getVideoTracks().forEach((t) => localStream.addTrack(t));
+        }
+      } else {
+        localStream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: withVideo ? { facingMode: "user" } : false
+        });
+      }
+      micMuted = false;
+      camOff = false;
+      document.getElementById("toggle-mic-btn").textContent = "Mute Mic";
+      document.getElementById("toggle-cam-btn").textContent = "Camera Off";
+      document.getElementById("toggle-cam-btn").classList.toggle("hidden", !withVideo);
+      document.getElementById("local-video").srcObject = localStream;
+      return localStream;
+    }
+
+    function upsertRemoteTile(tileId, labelText, stream) {
+      const grid = document.getElementById("video-grid");
+      let box = document.getElementById(`tile-${tileId}`);
+      if (!box) {
+        box = document.createElement("div");
+        box.className = "video-box";
+        box.id = `tile-${tileId}`;
+
+        const vid = document.createElement("video");
+        vid.id = `vid-${tileId}`;
+        vid.autoplay = true;
+        vid.playsinline = true;
+        vid.srcObject = stream;
+
+        const lbl = document.createElement("span");
+        lbl.className = "video-label";
+        lbl.id = `lbl-${tileId}`;
+        lbl.textContent = labelText;
+
+        box.appendChild(vid);
+        box.appendChild(lbl);
+        grid.appendChild(box);
+      } else {
+        const vid = document.getElementById(`vid-${tileId}`);
+        if (vid && vid.srcObject !== stream) {
+          vid.srcObject = stream;
+        }
+        const lbl = document.getElementById(`lbl-${tileId}`);
+        if (lbl) lbl.textContent = labelText;
+      }
+    }
+
+    function removeRemoteTile(tileId) {
+      const box = document.getElementById(`tile-${tileId}`);
+      if (box) box.remove();
+    }
+
+    function clearRemoteTiles() {
+      const grid = document.getElementById("video-grid");
+      Array.from(grid.children).forEach((el) => {
+        if (el.id !== "local-video-box") el.remove();
+      });
+    }
+
+    // =========================================================================
+    // 1-ON-1 DIRECT VOICE & VIDEO CALLS
+    // =========================================================================
     async function flushPendingIceCandidates() {
       if (!peerConnection || !peerConnection.remoteDescription) return;
       while (pendingIceCandidates.length > 0) {
@@ -838,7 +1044,8 @@
       }
     }
 
-    async function cleanupCallResources(updateRemoteStatus = false) {
+    async function cleanupDmCallResources(updateRemoteStatus = false) {
+      stopIncomingRingtone();
       if (updateRemoteStatus && activeCallDocRef) {
         try {
           await updateDoc(activeCallDocRef, { status: "ended", endedAt: serverTimestamp() });
@@ -850,46 +1057,25 @@
         try { peerConnection.close(); } catch {}
         peerConnection = null;
       }
-      if (localStream) {
-        localStream.getTracks().forEach((t) => t.stop());
-        localStream = null;
-      }
       remoteStream = null;
       activeCallDocRef = null;
       pendingIncomingCall = null;
       pendingIceCandidates = [];
-      micMuted = false;
-      camOff = false;
-      document.getElementById("local-video").srcObject = null;
-      document.getElementById("remote-video").srcObject = null;
-      document.getElementById("call-stage").classList.add("hidden");
+      removeRemoteTile("dm-remote");
       document.getElementById("incoming-call-banner").classList.add("hidden");
-      document.getElementById("toggle-mic-btn").textContent = "Mute Mic";
-      document.getElementById("toggle-cam-btn").textContent = "Camera Off";
     }
 
-    async function setupMediaAndPeer(withVideo, peerLabel) {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error("Microphone/Camera API unavailable in this browser.");
-      }
-      localStream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: withVideo ? { facingMode: "user" } : false
-      });
+    async function setupDmMediaAndPeer(withVideo, peerLabel) {
+      const stream = await ensureLocalStream(withVideo);
       remoteStream = new MediaStream();
       pendingIceCandidates = [];
-
-      const localVideo = document.getElementById("local-video");
-      const remoteVideo = document.getElementById("remote-video");
-      localVideo.srcObject = localStream;
-      remoteVideo.srcObject = remoteStream;
-      document.getElementById("remote-video-label").textContent = peerLabel;
-      document.getElementById("toggle-cam-btn").classList.toggle("hidden", !withVideo);
+      clearRemoteTiles();
+      upsertRemoteTile("dm-remote", peerLabel, remoteStream);
 
       peerConnection = new RTCPeerConnection(RTC_CONFIG);
 
-      localStream.getTracks().forEach((track) => {
-        peerConnection.addTrack(track, localStream);
+      stream.getTracks().forEach((track) => {
+        peerConnection.addTrack(track, stream);
       });
 
       peerConnection.ontrack = (event) => {
@@ -903,23 +1089,27 @@
       };
 
       peerConnection.onconnectionstatechange = () => {
-        const st = peerConnection ? peerConnection.connectionState : "closed";
+        if (!peerConnection || callSessionType !== "dm") return;
+        const st = peerConnection.connectionState;
         const badge = document.getElementById("call-state-badge");
-        badge.textContent = st === "connected" ? "Connected (Live)" : st;
+        badge.textContent = st === "connected" ? "Connected (1-on-1 Live)" : st;
         if (st === "failed" || st === "closed") {
-          cleanupCallResources(false);
+          endAllCalls(false);
         }
       };
 
+      callSessionType = "dm";
+      callWithVideo = withVideo;
       document.getElementById("call-stage").classList.remove("hidden");
     }
 
     async function startCallWithPeer(peerEmail, withVideo) {
       if (!auth.currentUser || !peerEmail) return;
-      if (peerConnection) {
-        setStatus("Finish your current call before starting another.", "err");
+      if (callSessionType) {
+        setStatus("End your active call before starting another.", "err");
         return;
       }
+      getOrCreateRingAudioCtx();
       const myEmail = auth.currentUser.email.toLowerCase();
       const targetEmail = peerEmail.toLowerCase();
       const threadId = buildDmThreadId(myEmail, targetEmail);
@@ -929,7 +1119,7 @@
           `${withVideo ? "Video" : "Voice"} Call with ${targetEmail}`;
         document.getElementById("call-state-badge").textContent = "Ringing...";
 
-        await setupMediaAndPeer(withVideo, targetEmail);
+        await setupDmMediaAndPeer(withVideo, targetEmail);
 
         const callsCol = collection(db, "direct_messages", threadId, "calls");
         activeCallDocRef = doc(callsCol);
@@ -972,14 +1162,14 @@
           if (!data) return;
           if (data.status === "ended" || data.status === "declined") {
             setStatus(`Call ${data.status}.`, "");
-            await cleanupCallResources(false);
+            await endAllCalls(false);
             return;
           }
           if (data.answer && peerConnection && !peerConnection.currentRemoteDescription) {
             const answerDesc = new RTCSessionDescription(data.answer);
             await peerConnection.setRemoteDescription(answerDesc);
             await flushPendingIceCandidates();
-            document.getElementById("call-state-badge").textContent = "Connected (Live)";
+            document.getElementById("call-state-badge").textContent = "Connected (1-on-1 Live)";
           }
         });
 
@@ -992,11 +1182,12 @@
         });
       } catch (err) {
         setStatus(`Call failed: ${err.message}`, "err");
-        await cleanupCallResources(true);
+        await endAllCalls(true);
       }
     }
 
     async function answerIncomingCall() {
+      stopIncomingRingtone();
       if (!pendingIncomingCall || !auth.currentUser) return;
       const callInfo = pendingIncomingCall;
       document.getElementById("incoming-call-banner").classList.add("hidden");
@@ -1012,7 +1203,7 @@
           `${callInfo.withVideo ? "Video" : "Voice"} Call with ${callInfo.callerEmail}`;
         document.getElementById("call-state-badge").textContent = "Connecting...";
 
-        await setupMediaAndPeer(callInfo.withVideo, callInfo.callerEmail);
+        await setupDmMediaAndPeer(callInfo.withVideo, callInfo.callerEmail);
 
         activeCallDocRef = doc(db, "direct_messages", callInfo.threadId, "calls", callInfo.id);
         const callerCandidatesCol = collection(activeCallDocRef, "callerCandidates");
@@ -1049,12 +1240,12 @@
           const data = snap.data();
           if (data && data.status === "ended") {
             setStatus("Call ended.", "");
-            await cleanupCallResources(false);
+            await endAllCalls(false);
           }
         });
       } catch (err) {
         setStatus(`Could not answer call: ${err.message}`, "err");
-        await cleanupCallResources(true);
+        await endAllCalls(true);
       }
     }
 
@@ -1072,15 +1263,17 @@
         );
         return onSnapshot(q, (snap) => {
           snap.docChanges().forEach((change) => {
-            if (change.type === "added" && !peerConnection) {
+            if (change.type === "added" && !callSessionType) {
               const d = change.doc.data();
               pendingIncomingCall = { id: change.doc.id, ...d };
               document.getElementById("incoming-call-title").textContent =
                 `Incoming ${d.withVideo ? "Video" : "Voice"} Call from ${d.callerEmail}`;
               document.getElementById("incoming-call-banner").classList.remove("hidden");
+              startIncomingRingtone();
             }
             if (change.type === "removed" && pendingIncomingCall && pendingIncomingCall.id === change.doc.id) {
               pendingIncomingCall = null;
+              stopIncomingRingtone();
               document.getElementById("incoming-call-banner").classList.add("hidden");
             }
           });
@@ -1090,6 +1283,326 @@
       unsubIncomingCalls = () => unsubs.forEach((fn) => fn());
     }
 
+    // =========================================================================
+    // MULTI-PEER CONFERENCE VOICE & VIDEO CALLS (CHANNEL MESH)
+    // =========================================================================
+    function updateConfBannerUI(channelSlug, participants) {
+      const banner = document.getElementById("channel-conf-banner");
+      const title = document.getElementById("channel-conf-title");
+      const sub = document.getElementById("channel-conf-sub");
+
+      if (!participants || participants.length === 0 || (callSessionType === "conf" && confChannelId === channelSlug)) {
+        banner.classList.add("hidden");
+        return;
+      }
+
+      const emails = participants.map((p) => p.email || p.memberId);
+      title.textContent = `Live Conference in #${channelSlug} (${participants.length} active)`;
+      sub.textContent = `Participants: ${emails.join(", ")}`;
+      banner.classList.remove("hidden");
+    }
+
+    function subscribeChannelConferencePresence(channelSlug) {
+      if (unsubChannelPresence) {
+        unsubChannelPresence();
+        unsubChannelPresence = null;
+      }
+      if (activeMode !== "channel") {
+        document.getElementById("channel-conf-banner").classList.add("hidden");
+        return;
+      }
+
+      const partCol = collection(db, "channels", channelSlug, "conference_participants");
+      unsubChannelPresence = onSnapshot(partCol, (snap) => {
+        const list = [];
+        snap.forEach((d) => list.push({ memberId: d.id, ...d.data() }));
+        activeConfParticipants = list;
+        updateConfBannerUI(channelSlug, list);
+      });
+    }
+
+    function closeConfPeer(peerMemberId) {
+      const entry = confPeers.get(peerMemberId);
+      if (!entry) return;
+      if (entry.unsubSignals) entry.unsubSignals();
+      if (entry.unsubCandidates) entry.unsubCandidates();
+      if (entry.pc) {
+        try { entry.pc.close(); } catch {}
+      }
+      removeRemoteTile(peerMemberId);
+      confPeers.delete(peerMemberId);
+    }
+
+    async function flushPeerIceQueue(peerMemberId) {
+      const entry = confPeers.get(peerMemberId);
+      if (!entry || !entry.pc || !entry.pc.remoteDescription) return;
+      while (entry.iceQueue.length > 0) {
+        const cand = entry.iceQueue.shift();
+        try {
+          await entry.pc.addIceCandidate(new RTCIceCandidate(cand));
+        } catch {}
+      }
+    }
+
+    async function createOrGetConfPeer(remoteMemberId, remoteEmail, shouldInitiateOffer) {
+      if (!confChannelId || !confMyMemberId || remoteMemberId === confMyMemberId) return;
+      if (confPeers.has(remoteMemberId)) return confPeers.get(remoteMemberId);
+
+      const stream = new MediaStream();
+      const pc = new RTCPeerConnection(RTC_CONFIG);
+      const polite = confMyMemberId > remoteMemberId;
+      const pairId = buildPairDocId(confMyMemberId, remoteMemberId);
+      const signalDocRef = doc(db, "channels", confChannelId, "conference_signals", pairId);
+      const myCandCol = collection(signalDocRef, `cand_${confMyMemberId}`);
+      const theirCandCol = collection(signalDocRef, `cand_${remoteMemberId}`);
+
+      const entry = {
+        pc,
+        stream,
+        label: remoteEmail || remoteMemberId,
+        iceQueue: [],
+        unsubSignals: null,
+        unsubCandidates: null,
+        polite,
+        makingOffer: false,
+        ignoreOffer: false
+      };
+      confPeers.set(remoteMemberId, entry);
+      upsertRemoteTile(remoteMemberId, entry.label, stream);
+
+      if (localStream) {
+        localStream.getTracks().forEach((track) => {
+          pc.addTrack(track, localStream);
+        });
+      }
+
+      pc.ontrack = (event) => {
+        if (event.streams && event.streams[0]) {
+          event.streams[0].getTracks().forEach((t) => stream.addTrack(t));
+        } else if (event.track) {
+          stream.addTrack(event.track);
+        }
+      };
+
+      pc.onicecandidate = async (event) => {
+        if (event.candidate) {
+          try {
+            await addDoc(myCandCol, event.candidate.toJSON());
+          } catch {}
+        }
+      };
+
+      pc.onconnectionstatechange = () => {
+        const connectedCount = Array.from(confPeers.values()).filter(
+          (p) => p.pc && p.pc.connectionState === "connected"
+        ).length;
+        const badge = document.getElementById("call-state-badge");
+        if (callSessionType === "conf") {
+          badge.textContent = `Conference (${connectedCount + 1} in room)`;
+        }
+      };
+
+      entry.unsubCandidates = onSnapshot(theirCandCol, (snap) => {
+        snap.docChanges().forEach(async (change) => {
+          if (change.type === "added") {
+            const candData = change.doc.data();
+            if (pc.remoteDescription) {
+              try {
+                await pc.addIceCandidate(new RTCIceCandidate(candData));
+              } catch {}
+            } else {
+              entry.iceQueue.push(candData);
+            }
+          }
+        });
+      });
+
+      entry.unsubSignals = onSnapshot(signalDocRef, async (snap) => {
+        const data = snap.data();
+        if (!data) return;
+
+        try {
+          if (data.offer && data.offerSender === remoteMemberId && data.offerNonce !== entry.lastOfferNonce) {
+            entry.lastOfferNonce = data.offerNonce;
+            const offerCollision = entry.makingOffer || pc.signalingState !== "stable";
+            entry.ignoreOffer = !entry.polite && offerCollision;
+            if (entry.ignoreOffer) return;
+
+            if (offerCollision) {
+              await pc.setLocalDescription({ type: "rollback" });
+            }
+            await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+            await flushPeerIceQueue(remoteMemberId);
+
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            await setDoc(signalDocRef, {
+              answer: { type: answer.type, sdp: answer.sdp },
+              answerSender: confMyMemberId,
+              answerNonce: `${confMyMemberId}-${Date.now()}`
+            }, { merge: true });
+          }
+
+          if (data.answer && data.answerSender === remoteMemberId && data.answerNonce !== entry.lastAnswerNonce) {
+            entry.lastAnswerNonce = data.answerNonce;
+            if (pc.signalingState === "have-local-offer") {
+              await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
+              await flushPeerIceQueue(remoteMemberId);
+            }
+          }
+        } catch {}
+      });
+
+      if (shouldInitiateOffer) {
+        try {
+          entry.makingOffer = true;
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          await setDoc(signalDocRef, {
+            offer: { type: offer.type, sdp: offer.sdp },
+            offerSender: confMyMemberId,
+            offerNonce: `${confMyMemberId}-${Date.now()}`
+          }, { merge: true });
+        } catch {} finally {
+          entry.makingOffer = false;
+        }
+      }
+
+      return entry;
+    }
+
+    async function joinChannelConference(channelSlug, withVideo) {
+      if (!auth.currentUser) return;
+      if (callSessionType === "dm") {
+        setStatus("End your active 1-on-1 call before joining a conference.", "err");
+        return;
+      }
+      if (callSessionType === "conf" && confChannelId === channelSlug) {
+        setStatus(`Already in #${channelSlug} conference.`, "");
+        return;
+      }
+
+      const myEmail = auth.currentUser.email.toLowerCase();
+      confChannelId = channelSlug;
+      confMyMemberId = buildMemberKey(myEmail, auth.currentUser.uid);
+      callSessionType = "conf";
+      callWithVideo = withVideo;
+
+      try {
+        clearRemoteTiles();
+        document.getElementById("call-stage-title").textContent =
+          `#${channelSlug} ${withVideo ? "Video" : "Voice"} Conference`;
+        document.getElementById("call-state-badge").textContent = "Joining...";
+        document.getElementById("call-stage").classList.remove("hidden");
+
+        await ensureLocalStream(withVideo);
+
+        const partCol = collection(db, "channels", confChannelId, "conference_participants");
+        const myPartDoc = doc(partCol, confMyMemberId);
+
+        const existingSnap = await getDocs(partCol);
+        const existingPeers = [];
+        existingSnap.forEach((d) => {
+          if (d.id !== confMyMemberId) {
+            existingPeers.push({ memberId: d.id, ...d.data() });
+          }
+        });
+
+        await setDoc(myPartDoc, {
+          memberId: confMyMemberId,
+          email: myEmail,
+          withVideo,
+          joinedAt: serverTimestamp()
+        });
+
+        if (existingPeers.length === 0) {
+          await addDoc(collection(db, "channels", confChannelId, "messages"), {
+            text: `${withVideo ? "🎥 Started a channel video conference" : "🎙️ Started a channel voice conference"}`,
+            priority: "action",
+            siteTag: `CONF-${channelSlug.toUpperCase()}`,
+            senderEmail: auth.currentUser.email,
+            senderUid: auth.currentUser.uid,
+            seenBy: [myEmail],
+            createdAt: serverTimestamp()
+          });
+        }
+
+        for (const p of existingPeers) {
+          await createOrGetConfPeer(p.memberId, p.email, true);
+        }
+
+        if (unsubConfParticipants) unsubConfParticipants();
+        unsubConfParticipants = onSnapshot(partCol, async (snap) => {
+          const currentIds = new Set();
+          for (const change of snap.docChanges()) {
+            const pid = change.doc.id;
+            const pdata = change.doc.data();
+            if (pid === confMyMemberId) continue;
+
+            if (change.type === "added") {
+              currentIds.add(pid);
+              await createOrGetConfPeer(pid, pdata.email, false);
+            } else if (change.type === "removed") {
+              closeConfPeer(pid);
+            }
+          }
+          snap.forEach((d) => {
+            if (d.id !== confMyMemberId) currentIds.add(d.id);
+          });
+          for (const existingKey of Array.from(confPeers.keys())) {
+            if (!currentIds.has(existingKey)) {
+              closeConfPeer(existingKey);
+            }
+          }
+          document.getElementById("call-state-badge").textContent =
+            `Conference (${currentIds.size + 1} in room)`;
+          updateConfBannerUI(confChannelId, activeConfParticipants);
+        });
+      } catch (err) {
+        setStatus(`Conference join failed: ${err.message}`, "err");
+        await endAllCalls(true);
+      }
+    }
+
+    async function cleanupConfResources(removeFirestoreDoc = true) {
+      if (unsubConfParticipants) {
+        unsubConfParticipants();
+        unsubConfParticipants = null;
+      }
+      if (removeFirestoreDoc && confChannelId && confMyMemberId) {
+        try {
+          await deleteDoc(doc(db, "channels", confChannelId, "conference_participants", confMyMemberId));
+        } catch {}
+      }
+      Array.from(confPeers.keys()).forEach((k) => closeConfPeer(k));
+      confPeers.clear();
+      confChannelId = null;
+      confMyMemberId = null;
+    }
+
+    async function endAllCalls(updateRemote = true) {
+      stopIncomingRingtone();
+      await cleanupDmCallResources(updateRemote);
+      await cleanupConfResources(updateRemote);
+      if (localStream) {
+        localStream.getTracks().forEach((t) => t.stop());
+        localStream = null;
+      }
+      callSessionType = null;
+      callWithVideo = false;
+      micMuted = false;
+      camOff = false;
+      clearRemoteTiles();
+      document.getElementById("local-video").srcObject = null;
+      document.getElementById("call-stage").classList.add("hidden");
+      document.getElementById("toggle-mic-btn").textContent = "Mute Mic";
+      document.getElementById("toggle-cam-btn").textContent = "Camera Off";
+      if (activeMode === "channel") {
+        updateConfBannerUI(activeTarget, activeConfParticipants);
+      }
+    }
+
+    // Call & Conference Button Listeners
     document.getElementById("voice-call-btn").addEventListener("click", () => {
       if (activeMode === "dm" && activePeerEmail) {
         startCallWithPeer(activePeerEmail, false);
@@ -1102,9 +1615,34 @@
       }
     });
 
+    document.getElementById("conf-voice-btn").addEventListener("click", () => {
+      if (activeMode === "channel") {
+        joinChannelConference(activeTarget, false);
+      }
+    });
+
+    document.getElementById("conf-video-btn").addEventListener("click", () => {
+      if (activeMode === "channel") {
+        joinChannelConference(activeTarget, true);
+      }
+    });
+
+    document.getElementById("join-conf-voice-btn").addEventListener("click", () => {
+      if (activeMode === "channel") {
+        joinChannelConference(activeTarget, false);
+      }
+    });
+
+    document.getElementById("join-conf-video-btn").addEventListener("click", () => {
+      if (activeMode === "channel") {
+        joinChannelConference(activeTarget, true);
+      }
+    });
+
     document.getElementById("accept-call-btn").addEventListener("click", answerIncomingCall);
 
     document.getElementById("decline-call-btn").addEventListener("click", async () => {
+      stopIncomingRingtone();
       if (!pendingIncomingCall) return;
       try {
         const ref = doc(db, "direct_messages", pendingIncomingCall.threadId, "calls", pendingIncomingCall.id);
@@ -1115,7 +1653,7 @@
     });
 
     document.getElementById("hangup-call-btn").addEventListener("click", () => {
-      cleanupCallResources(true);
+      endAllCalls(true);
     });
 
     document.getElementById("toggle-mic-btn").addEventListener("click", () => {
@@ -1314,17 +1852,29 @@
       const subEl = document.getElementById("active-chat-sub");
       const voiceBtn = document.getElementById("voice-call-btn");
       const videoBtn = document.getElementById("video-call-btn");
+      const confVoiceBtn = document.getElementById("conf-voice-btn");
+      const confVideoBtn = document.getElementById("conf-video-btn");
 
       if (activeMode === "channel") {
         titleEl.textContent = `# ${activeTarget}`;
-        subEl.textContent = "Shared team channel (real-time Firestore sync)";
+        subEl.textContent = "Shared team channel • Group conference & real-time sync";
         voiceBtn.classList.add("hidden");
         videoBtn.classList.add("hidden");
+        confVoiceBtn.classList.remove("hidden");
+        confVideoBtn.classList.remove("hidden");
+        subscribeChannelConferencePresence(activeTarget);
       } else {
         titleEl.textContent = `@ ${activePeerEmail}`;
         subEl.textContent = "Private 1-on-1 staff direct message & call thread";
         voiceBtn.classList.remove("hidden");
         videoBtn.classList.remove("hidden");
+        confVoiceBtn.classList.add("hidden");
+        confVideoBtn.classList.add("hidden");
+        if (unsubChannelPresence) {
+          unsubChannelPresence();
+          unsubChannelPresence = null;
+        }
+        document.getElementById("channel-conf-banner").classList.add("hidden");
       }
 
       const q = query(getActiveCollectionRef(), orderBy("createdAt", "asc"));
@@ -1356,7 +1906,8 @@
           Array.isArray(m.seenBy) ? m.seenBy.length : 0
         ]);
       });
-      const csv = rows.map((r) => r.map((v) => `"${v}"`).join(",")).join("\n");
+      const csv = rows.map((r) => r.map((v) => `"${v}"`).join(",")).join("
+");
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -1403,6 +1954,7 @@
               callQuickBtn.className = "success small";
               callQuickBtn.textContent = "Call";
               callQuickBtn.addEventListener("click", () => {
+                getOrCreateRingAudioCtx();
                 activeMode = "dm";
                 activeTarget = buildDmThreadId(myEmail, d.email);
                 activePeerEmail = d.email;
@@ -1520,6 +2072,7 @@
 
     document.getElementById("login-form").addEventListener("submit", async (e) => {
       e.preventDefault();
+      getOrCreateRingAudioCtx();
       const email = document.getElementById("email").value.trim();
       const password = document.getElementById("password").value;
       setStatus("Signing in...", "");
@@ -1531,8 +2084,17 @@
     });
 
     document.getElementById("logout-btn").addEventListener("click", async () => {
-      await cleanupCallResources(true);
+      await endAllCalls(true);
       await signOut(auth);
+    });
+
+    window.addEventListener("beforeunload", () => {
+      stopIncomingRingtone();
+      if (callSessionType === "conf" && confChannelId && confMyMemberId) {
+        try {
+          deleteDoc(doc(db, "channels", confChannelId, "conference_participants", confMyMemberId));
+        } catch {}
+      }
     });
 
     document.getElementById("message-form").addEventListener("submit", async (e) => {
@@ -1611,7 +2173,8 @@
         if (unsubMessages) unsubMessages();
         if (unsubRoster) unsubRoster();
         if (unsubIncomingCalls) unsubIncomingCalls();
-        await cleanupCallResources(false);
+        if (unsubChannelPresence) unsubChannelPresence();
+        await endAllCalls(false);
         currentStaffDoc = null;
         workspace.style.display = "none";
         loginCard.classList.remove("hidden");
