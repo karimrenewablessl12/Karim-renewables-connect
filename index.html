@@ -764,10 +764,10 @@
 
       const now = ctx.currentTime;
       const notes = [
-        { freq: 783.99, start: 0.00, dur: 0.16 }, // G5
-        { freq: 1046.50, start: 0.18, dur: 0.22 }, // C6
-        { freq: 783.99, start: 0.46, dur: 0.16 }, // G5
-        { freq: 1046.50, start: 0.64, dur: 0.28 }  // C6
+        { freq: 783.99, start: 0.00, dur: 0.16 },
+        { freq: 1046.50, start: 0.18, dur: 0.22 },
+        { freq: 783.99, start: 0.46, dur: 0.16 },
+        { freq: 1046.50, start: 0.64, dur: 0.28 }
       ];
 
       notes.forEach((n) => {
@@ -810,7 +810,6 @@
       }
     }
 
-    // Unlock audio context smoothly on user interactions so incoming ringtones can sound
     ["pointerdown", "keydown"].forEach((evtName) => {
       window.addEventListener(evtName, () => {
         if (ringAudioCtx && ringAudioCtx.state === "suspended") {
@@ -951,7 +950,6 @@
       location.reload();
     });
 
-    // Shared Media & Remote Video Tile Helpers
     async function ensureLocalStream(withVideo) {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         throw new Error("Microphone/Camera API unavailable in this browser.");
@@ -1602,7 +1600,6 @@
       }
     }
 
-    // Call & Conference Button Listeners
     document.getElementById("voice-call-btn").addEventListener("click", () => {
       if (activeMode === "dm" && activePeerEmail) {
         startCallWithPeer(activePeerEmail, false);
@@ -1670,7 +1667,6 @@
       document.getElementById("toggle-cam-btn").textContent = camOff ? "Camera On" : "Camera Off";
     });
 
-    // Channels UI
     document.getElementById("toggle-add-channel-btn").addEventListener("click", () => {
       document.getElementById("add-channel-form").classList.toggle("hidden");
     });
