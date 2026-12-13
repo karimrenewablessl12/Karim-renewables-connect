@@ -890,7 +890,6 @@
             tabManager: persistentMultipleTabManager()
           }),
           experimentalForceLongPolling: true,
-          useFetchStreams: false
         });
       } catch {
         return getFirestore(firebaseApp);
@@ -2165,14 +2164,29 @@
     document.getElementById("login-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       getOrCreateRingAudioCtx();
-      const email = document.getElementById("email").value.trim();
-      const password = document.getElementById("password").value;
+      const emailInput = document.getElementById("email");
+      const passwordInput = document.getElementById("password");
+      const loginBtn = document.getElementById("login-btn");
+      const email = emailInput.value.trim();
+      const password = passwordInput.value;
+      loginBtn.disabled = true;
       setStatus("Signing in...", "");
       setDiag([]);
       try {
-        await signInWithEmailAndPassword(auth, email, password);
+        const authPromise = signInWithEmailAndPassword(auth, email, password);
+        const authTimeout = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("Sign-in request timed out after 12s. Check network/VPN/ad-blocker or Firebase Email/Password provider.")), 12000)
+        );
+        await Promise.race([authPromise, authTimeout]);
       } catch (err) {
         setStatus(`Sign-in failed (${err.code || "error"}): ${err.message}`, "err");
+        setDiag([
+          `Auth email entered: ${email || "(empty)"}`,
+          `Check 1: Confirm Email/Password sign-in is Enabled in Firebase Console → Authentication → Sign-in method.`,
+          `Check 2: Check DevTools Console (F12) for any blocked requests to identitytoolkit.googleapis.com or firestore.googleapis.com.`
+        ]);
+      } finally {
+        loginBtn.disabled = false;
       }
     });
 
@@ -2301,10 +2315,12 @@
         setDiag([
           `Signed-in Auth user: ${user.email}`,
           `Project ID: ${activeConfig.projectId}`,
-          `If you see permission-denied, update Firestore Rules in Firebase Console to allow authenticated staff access.`,
-          `If connection times out, click "Test Firestore" or verify Firestore Database is created in "${activeConfig.projectId}".`
+          `Error code: ${code}`,
+          `Check 1: Confirm a Cloud Firestore database exists in Firebase Console → Firestore Database for "${activeConfig.projectId}".`,
+          `Check 2: Confirm Firestore Rules are published and allow signed-in users (request.auth != null).`,
+          `Check 3: Open DevTools (F12 → Console) and copy any red FirebaseError for exact diagnosis.`
         ]);
-        await signOut(auth);
+        try { await signOut(auth); } catch {}
       }
     });
   </script>
