@@ -430,7 +430,7 @@
   <header>
     <div class="brand-wrap">
       <div class="brand">KARIM RENEWABLES CONNECT</div>
-      <span class="badge-ver">v2.1 CALLS</span>
+      <span class="badge-ver">v2.1 PRO</span>
     </div>
     <div class="header-pills">
       <button id="install-pwa-btn" type="button" class="secondary small hidden">Install App</button>
@@ -614,7 +614,6 @@
       getDocs,
       setDoc,
       updateDoc,
-      deleteDoc,
       addDoc,
       query,
       where,
@@ -665,6 +664,7 @@
     let unsubCallDoc = null;
     let unsubRemoteCandidates = null;
     let pendingIncomingCall = null;
+    let pendingIceCandidates = [];
     let micMuted = false;
     let camOff = false;
 
@@ -678,14 +678,12 @@
     const configPanel = document.getElementById("config-panel");
     const configTextarea = document.getElementById("config-json");
 
-    // Register Service Worker
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
         navigator.serviceWorker.register("./sw.js").catch(() => {});
       });
     }
 
-    // PWA Install Prompt
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();
       deferredInstallPrompt = e;
@@ -818,7 +816,28 @@
       location.reload();
     });
 
-    // WebRTC Call Helpers (Uses direct_messages/{threadId}/calls signaling)
+    // WebRTC Call Helpers
+    async function flushPendingIceCandidates() {
+      if (!peerConnection || !peerConnection.remoteDescription) return;
+      while (pendingIceCandidates.length > 0) {
+        const cand = pendingIceCandidates.shift();
+        try {
+          await peerConnection.addIceCandidate(new RTCIceCandidate(cand));
+        } catch {}
+      }
+    }
+
+    async function queueOrAddIceCandidate(candData) {
+      if (!candData || !peerConnection) return;
+      if (peerConnection.remoteDescription) {
+        try {
+          await peerConnection.addIceCandidate(new RTCIceCandidate(candData));
+        } catch {}
+      } else {
+        pendingIceCandidates.push(candData);
+      }
+    }
+
     async function cleanupCallResources(updateRemoteStatus = false) {
       if (updateRemoteStatus && activeCallDocRef) {
         try {
@@ -838,6 +857,7 @@
       remoteStream = null;
       activeCallDocRef = null;
       pendingIncomingCall = null;
+      pendingIceCandidates = [];
       micMuted = false;
       camOff = false;
       document.getElementById("local-video").srcObject = null;
@@ -849,11 +869,15 @@
     }
 
     async function setupMediaAndPeer(withVideo, peerLabel) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error("Microphone/Camera API unavailable in this browser.");
+      }
       localStream = await navigator.mediaDevices.getUserMedia({
         audio: true,
         video: withVideo ? { facingMode: "user" } : false
       });
       remoteStream = new MediaStream();
+      pendingIceCandidates = [];
 
       const localVideo = document.getElementById("local-video");
       const remoteVideo = document.getElementById("remote-video");
@@ -869,16 +893,20 @@
       });
 
       peerConnection.ontrack = (event) => {
-        event.streams[0].getTracks().forEach((track) => {
-          remoteStream.addTrack(track);
-        });
+        if (event.streams && event.streams[0]) {
+          event.streams[0].getTracks().forEach((track) => {
+            remoteStream.addTrack(track);
+          });
+        } else if (event.track) {
+          remoteStream.addTrack(event.track);
+        }
       };
 
       peerConnection.onconnectionstatechange = () => {
         const st = peerConnection ? peerConnection.connectionState : "closed";
         const badge = document.getElementById("call-state-badge");
         badge.textContent = st === "connected" ? "Connected (Live)" : st;
-        if (st === "disconnected" || st === "failed" || st === "closed") {
+        if (st === "failed" || st === "closed") {
           cleanupCallResources(false);
         }
       };
@@ -909,8 +937,10 @@
         const calleeCandidatesCol = collection(activeCallDocRef, "calleeCandidates");
 
         peerConnection.onicecandidate = async (event) => {
-          if (event.candidate) {
-            await addDoc(callerCandidatesCol, event.candidate.toJSON());
+          if (event.candidate && activeCallDocRef) {
+            try {
+              await addDoc(callerCandidatesCol, event.candidate.toJSON());
+            } catch {}
           }
         };
 
@@ -927,7 +957,6 @@
           createdAt: serverTimestamp()
         });
 
-        // Post a call log note into the DM thread
         await addDoc(collection(db, "direct_messages", threadId, "messages"), {
           text: `${withVideo ? "📹 Started a video call" : "📞 Started a voice call"}`,
           priority: "action",
@@ -949,16 +978,15 @@
           if (data.answer && peerConnection && !peerConnection.currentRemoteDescription) {
             const answerDesc = new RTCSessionDescription(data.answer);
             await peerConnection.setRemoteDescription(answerDesc);
+            await flushPendingIceCandidates();
             document.getElementById("call-state-badge").textContent = "Connected (Live)";
           }
         });
 
         unsubRemoteCandidates = onSnapshot(calleeCandidatesCol, (snap) => {
           snap.docChanges().forEach(async (change) => {
-            if (change.type === "added" && peerConnection) {
-              try {
-                await peerConnection.addIceCandidate(new RTCIceCandidate(change.doc.data()));
-              } catch {}
+            if (change.type === "added") {
+              await queueOrAddIceCandidate(change.doc.data());
             }
           });
         });
@@ -991,12 +1019,16 @@
         const calleeCandidatesCol = collection(activeCallDocRef, "calleeCandidates");
 
         peerConnection.onicecandidate = async (event) => {
-          if (event.candidate) {
-            await addDoc(calleeCandidatesCol, event.candidate.toJSON());
+          if (event.candidate && activeCallDocRef) {
+            try {
+              await addDoc(calleeCandidatesCol, event.candidate.toJSON());
+            } catch {}
           }
         };
 
         await peerConnection.setRemoteDescription(new RTCSessionDescription(callInfo.offer));
+        await flushPendingIceCandidates();
+
         const answer = await peerConnection.createAnswer();
         await peerConnection.setLocalDescription(answer);
 
@@ -1007,10 +1039,8 @@
 
         unsubRemoteCandidates = onSnapshot(callerCandidatesCol, (snap) => {
           snap.docChanges().forEach(async (change) => {
-            if (change.type === "added" && peerConnection) {
-              try {
-                await peerConnection.addIceCandidate(new RTCIceCandidate(change.doc.data()));
-              } catch {}
+            if (change.type === "added") {
+              await queueOrAddIceCandidate(change.doc.data());
             }
           });
         });
@@ -1030,7 +1060,6 @@
 
     function listenForIncomingCalls(myEmail) {
       if (unsubIncomingCalls) unsubIncomingCalls();
-      // Listen across active DM threads for ringing calls addressed to myEmail
       const threads = allRosterStaff
         .filter((s) => s.email && s.email.toLowerCase() !== myEmail && s.active)
         .map((s) => buildDmThreadId(myEmail, s.email));
@@ -1327,8 +1356,7 @@
           Array.isArray(m.seenBy) ? m.seenBy.length : 0
         ]);
       });
-      const csv = rows.map((r) => r.map((v) => `"${v}"`).join(",")).join("
-");
+      const csv = rows.map((r) => r.map((v) => `"${v}"`).join(",")).join("\n");
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");

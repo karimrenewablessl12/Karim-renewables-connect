@@ -1,7 +1,7 @@
 {
   "name": "Karim Renewables Connect",
   "short_name": "Karim Connect",
-  "description": "Field operations, staff access roster, and real-time team communications for Karim Renewables.",
+  "description": "Field operations, staff access roster, voice/video calls, and real-time team communications for Karim Renewables.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
