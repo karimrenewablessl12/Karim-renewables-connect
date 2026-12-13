@@ -455,7 +455,7 @@
   <header>
     <div class="brand-wrap">
       <div class="brand">KARIM RENEWABLES CONNECT</div>
-      <span class="badge-ver">v2.1 PRO</span>
+      <span class="badge-ver">v2.3 PRO</span>
     </div>
     <div class="header-pills">
       <button id="install-pwa-btn" type="button" class="secondary small hidden">Install App</button>
@@ -984,6 +984,7 @@
         setStatus(`Firestore connection healthy (${snap.size} staff record(s) readable).`, "ok");
         setDiag([
           `Project ID: ${activeConfig.projectId}`,
+          `Auth User: ${auth.currentUser ? auth.currentUser.email : "Not signed in yet"}`,
           `Transport: Long-polling enabled for field/restricted networks`,
           `Roster read status: OK (${snap.size} doc(s))`
         ]);
@@ -994,10 +995,11 @@
         setStatus(`Firestore connection failed [${code}]: ${err.message}`, "err");
         setDiag([
           `Project ID: ${activeConfig.projectId}`,
+          `Auth User: ${auth.currentUser ? auth.currentUser.email : "Not signed in yet (note: rules requiring sign-in will return permission-denied until you sign in)"}`,
           `Error Code: ${code}`,
           `Check 1: In Firebase Console → Firestore Database, confirm a Cloud Firestore database is created for "${activeConfig.projectId}".`,
-          `Check 2: In Firestore → Rules, ensure authenticated users (or your signed-in account) have read/write permission.`,
-          `Check 3: Ensure captive portals, VPNs, or firewalls are not blocking firestore.googleapis.com.`
+          `Check 2: In Firestore → Rules, ensure authenticated users (request.auth != null) have read/write permission.`,
+          `Check 3: In Firebase Console → Authentication → Settings → Authorized domains, ensure your GitHub Pages domain (*.github.io) is listed.`
         ]);
         return false;
       }
