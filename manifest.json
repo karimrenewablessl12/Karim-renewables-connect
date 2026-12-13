@@ -1,13 +1,13 @@
 {
   "name": "Karim Renewables Connect",
   "short_name": "Karim Connect",
-  "description": "Field operations, staff access roster, ringtone-enabled 1-on-1 calls, channel voice/video conferences, and real-time team communications for Karim Renewables.",
+  "description": "Internal team messaging, field alerts, and voice/video communications for Karim Renewables.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
+  "orientation": "any",
   "background_color": "#0b1120",
   "theme_color": "#0b1120",
-  "orientation": "portrait-primary",
   "icons": [
     {
       "src": "./icon.svg",
